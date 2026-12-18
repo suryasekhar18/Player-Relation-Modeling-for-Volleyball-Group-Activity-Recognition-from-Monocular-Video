@@ -1,0 +1,790 @@
+\documentclass[10pt]{article}
+\usepackage[a4paper,margin=0.68in]{geometry}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage[table]{xcolor}
+\usepackage{array}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{microtype}
+
+\newcommand{\macroF}{Macro-F1}
+\definecolor{PaperNavy}{HTML}{183B56}
+\definecolor{PaperTeal}{HTML}{2A7F8F}
+\definecolor{PaperTint}{HTML}{EAF2F5}
+\newcommand{\tablehead}{\rowcolor{PaperTint}}
+
+\titleformat{\section}
+  {\large\bfseries\color{PaperNavy}}{\thesection}{0.55em}{}
+  [\color{PaperTeal}\titlerule]
+\titleformat{\subsection}
+  {\normalsize\bfseries\color{PaperNavy}}{\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}
+  {\normalsize\bfseries\color{PaperTeal}}{\thesubsubsection}{0.5em}{}
+\captionsetup{font=small,labelfont={bf,color=PaperNavy}}
+\setlength{\columnsep}{0.25in}
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0pt}
+\fancypagestyle{plain}{\fancyhf{}\cfoot{\thepage}\renewcommand{\headrulewidth}{0pt}}
+\usepackage[colorlinks=true,linkcolor=PaperNavy,citecolor=PaperTeal,urlcolor=PaperTeal]{hyperref}
+
+\begin{document}
+
+\title{Player-Relation Modeling for Volleyball Group Activity Recognition from Monocular Video}
+\author{\begin{tabular}{c}
+G. Bharath Chandra \quad K. Surya Sekhar \quad Keshavramprakash D.\\
+U. Yeshwanth Kumar Reddy \quad V. Punith Sai\\[3pt]
+\textit{Department of Computer Science and Engineering, Amrita School of Computing,}\\
+\textit{Amrita Vishwa Vidyapeetham, Coimbatore, India}
+\end{tabular}}
+\date{}
+\twocolumn[
+\maketitle
+\begin{abstract}
+We evaluate whether player-relation processing improves four-class volleyball
+group activity recognition beyond a temporally matched kinematic baseline.
+Experiments use 945 precomputed tracking-feature clips, 18 kinematic channels,
+16 sampled frames, eight filename-derived source-video folds, and five
+training seeds. The full relation module (RM) has mean pooled out-of-fold
+(OOF) macro-F1 0.5702 (standard deviation 0.0332 across seed-level OOF
+scores), compared with 0.5493 (0.0168) for RM without cross-node spatial
+attention and 0.5242 (0.0153) for the 23,236-parameter kinematic-only model.
+Full RM exceeded default K-only in all five seeds and the no-spatial control
+in four of five, but its mean gain over no-spatial of 0.0209 was smaller than
+its seed-level standard deviation of 0.0332.
+Widened K-only controls with 59,204 and 96,932 parameters achieved macro-F1
+0.5090 (0.0266) and 0.5013 (0.0187); full RM exceeded each in all five
+paired seeds. Both controls scored below default-width K-only, so they do not
+fully resolve the capacity confound. HGB reached accuracy 0.6730 and macro-F1
+0.5176, with higher accuracy than default-width K-only and no-spatial models
+but macro-F1 close to default-width K-only.
+These descriptive results are
+exploratory: the folds are not established as independent matches. A separate
+motion-feature ablation showed mixed, seed-dependent effects. The labels come
+from one annotator, coordinates use legacy linear pixel-to-court scaling
+without per-video homography, and player slots are rank-sorted independently
+by frame. We do not claim causal interpretation or raw-video generalization.
+\end{abstract}
+
+\noindent\textbf{Index Terms---}
+Volleyball, group activity recognition, player-relation modeling, Transformer,
+source-grouped evaluation, macro-F1.
+\par\vspace{1.4em}
+]
+
+\section{Introduction}
+
+Volleyball group activity recognition models spacing, coordinated movement,
+support, and defensive coverage across multiple players, without requiring
+claims about unobserved tactical intent. Group activity recognition (GAR)
+models actors and their relationships over time. Prior work
+includes hierarchical temporal models, actor-relation graphs, relational
+machines, and actor Transformers
+\cite{ibrahim2016hierarchical,wu2019arg,azar2019crm,gavrilyuk2020actor}.
+Compositional reasoning from keypoint-only inputs is another relevant
+direction \cite{zhou2022composer}. These methods motivate relational modeling,
+but public benchmark assumptions do not transfer automatically to a compact,
+broadcast-derived volleyball dataset with limited annotations and potentially
+overlapping source footage.
+
+Our task is to classify a 29-row tracked-feature segment into one of four
+group-activity labels. The system used in this study does not detect players,
+track objects, calibrate the court, or process raw RGB frames end to end.
+Instead, it evaluates whether a relation module can complement a
+permutation-invariant kinematic sequence derived from precomputed tracking
+records. The relation module represents six player nodes and excludes an
+explicit ball node in the relation branch. Ball-derived channels remain in
+the separate kinematic stream, so removing the explicit ball node does not
+constitute complete removal of ball information.
+
+Evaluation is the central methodological concern. Clips from the same source
+recording can share acquisition, venue, camera, and potentially team or match
+conditions. A random clip-level split can therefore be optimistic. We use
+eight filename-derived source groups as held-out units. However, the available
+manifest does not establish match, venue, or team identity independently.
+Accordingly, source-grouped evaluation is not presented as match-independent
+validation.
+
+The contributions of this study are:
+\begin{itemize}
+\item A controlled comparison of full RM, RM without cross-node spatial
+attention, and a temporally matched Kinematic-only model using the same
+source-grouped protocol.
+\item An RM feature ablation comparing the existing K18 pipeline with
+post-normalization motion masking and movement descriptors recomputed without
+player-gap interpolation.
+\item Per-seed, per-source-fold, per-class, and clip-level OOF reporting,
+with explicit limits on interpretation due to source variation, label
+imbalance, and uncertain player-slot consistency.
+\item A K-only width sensitivity check near the active parameter counts of the
+no-spatial and full relation models.
+\end{itemize}
+
+\section{Related Work}
+
+Ibrahim et al. introduced hierarchical temporal modeling for GAR
+\cite{ibrahim2016hierarchical}. Actor-relation graphs and convolutional
+relational machines explicitly encode relationships among actors
+\cite{wu2019arg,azar2019crm}; actor Transformers combine actor representations
+with spatial and temporal context \cite{gavrilyuk2020actor}. COMPOSER studies
+compositional reasoning from keypoint-only inputs
+\cite{zhou2022composer}. Our RM is a compact attention-based relation
+ablation, not a reproduction of these systems. It uses precomputed volleyball
+tracking features and is evaluated on filename-derived source groups rather
+than a standard GAR benchmark.
+
+The Transformer supplies a general mechanism for sequence modeling
+\cite{vaswani2017attention}. The HistGradientBoosting (HGB) classifier offers
+a non-neural reference for structured features; tree-based methods can remain
+competitive on tabular data
+\cite{grinsztajn2022tree}. Neither prior benchmark results nor the HGB score
+are treated as universal upper bounds.
+
+\section{Data and Task}
+
+\subsection{Cohort and prediction target}
+The primary cohort contains 945 clips with matching tracked-feature CSV files
+and labels. The class supports are 369 Coordinated Attack, 354 Coordinated
+Defense, 108 Delayed Support, and 114 Spacing Breakdown. The largest class
+is therefore approximately 3.4 times the smallest.
+
+\begin{table}[t]
+\caption{Primary 945-clip cohort.}
+\label{tab:data}
+\centering
+\footnotesize
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\tablehead
+Label & Clips & Share (\%)\\
+\midrule
+Coordinated Attack & 369 & 39.05\\
+Coordinated Defense & 354 & 37.46\\
+Delayed Support & 108 & 11.43\\
+Spacing Breakdown & 114 & 12.06\\
+\midrule
+Total & 945 & 100.00\\
+\bottomrule
+\end{tabular}
+\end{table}
+In the project vocabulary, Coordinated Attack describes fast front-court
+approaches with base players holding near the net; Coordinated Defense
+describes the team shifting together; Delayed Support describes a late
+reaction by the nearest player after ball contact; and Spacing Breakdown
+describes a formation that is excessively spread or clustered. These
+summaries are not a formal operational annotation codebook. The 945-clip
+labels come from one annotator and are not independently verified; no
+second-annotator agreement statistic is available.
+
+\subsection{Source groups and provenance}
+The frozen manifest assigns clips to eight filename-derived groups:
+\texttt{(1)}, \texttt{(2)}, \texttt{(3)}, \texttt{(4)}, \texttt{(5)},
+\texttt{(6)}, \texttt{(plain)}, and \texttt{usa}. Each group maps to one source
+recording in the available audit. Eight source groups are therefore used as
+outer folds, but match, venue, and team identity remain unverified.
+
+Source videos for 815 of 945 primary clips were present and hash-verified in
+the supplied video root. The remaining 130 have no usable mapped clip file in
+that root. The experiments consume feature files and do not require raw pixels.
+The manifest reports 943 unique non-empty feature hashes, with two within-fold
+duplicate hash sets and no duplicate feature hash spanning folds.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{graphar_figs/fig03_dataset_composition.png}
+\caption{Class support and class composition across source groups.}
+\label{fig:data}
+\end{figure}
+
+\subsection{Evaluation measures}
+The primary measure is macro-F1, with accuracy, balanced accuracy, and
+Cohen's kappa reported as supporting metrics. Macro-F1 gives equal weight to
+class-specific F1 values. Cohen's kappa is a chance-adjusted agreement measure
+\cite{cohen1960}. No inferential confidence interval or significance test is
+reported; only eight source groups are available and match-level independence
+has not been established.
+
+\section{Input Representation and Preprocessing}
+
+\subsection{Coordinate source and scaling}
+The model consumes precomputed 29-row CSVs containing tracked ball and player
+coordinates, not video pixels. The frozen feature files were generated using
+the legacy linear pixel-to-court scaling fallback; a per-video projective
+homography was not applied. Thus, the 1800-by-900~cm court dimensions define a
+nominal plausibility envelope in the adapter, not validated metric
+measurements, and coordinate-derived distances should not be assumed
+comparable across cameras.
+
+\subsection{Tracked sequence and node construction}
+Each feature CSV contains 29 rows and 14 raw coordinate columns: two ball
+coordinates and six player coordinate pairs. The adapter constructs seven
+node slots (six players and a ball), a presence mask, five node channels,
+and an 18-channel kinematic sequence. Sixteen frame indices are sampled
+evenly from the 29 available rows.
+
+Legacy $(0,0)$ coordinates and coordinates outside a configured court envelope
+are marked missing. Node channels include normalized positions, recovered
+identity-relative displacement, and speed. Missing nodes are distinguished
+from valid zero-valued observations using the presence mask.
+
+Within each frame, observed players are sorted by normalized $x$ coordinate
+and then $y$ coordinate; missing slots follow. Displacements are computed
+from recovered identities before the detections are reordered into these
+per-frame rank slots. Thus the node index is a spatial rank, not a persistent
+identity. A crossing can change which player occupies a slot, while temporal
+attention still processes that slot index across frames. This is a
+representation limitation, not an identity-ground-truth claim.
+
+\subsection{Temporal kinematic descriptors}
+Player identity between adjacent frames is recovered using distance
+assignment (Hungarian assignment when available, with a greedy fallback).
+Links longer than 250 nominal court-scaled coordinate units are rejected.
+Interior gaps of at most 15 frames are interpolated for kinematic-feature
+construction; node features themselves are not gap-interpolated.
+
+The 18 kinematic channels include 14 permutation-invariant team and ball
+descriptors and four motion descriptors. They include ball presence,
+coordinates, and ball-to-centroid distance; we denote this sequence by K
+(K18 when all 18 channels are retained). The RM condition removes the
+explicit ball node from the relation branch, but it does not remove all
+ball-derived information from the complete model input.
+
+\subsection{Normalization and missing data}
+Node and kinematic normalization statistics are fitted independently using
+only applicable training partitions. Missing values are handled by masks or
+the preprocessing policy documented with the implementation. Normalization
+statistics and preprocessing decisions are not allowed to leak labels or
+fold-test observations.
+
+\section{Relation Module and Baselines}
+
+\subsection{Relation and kinematic branches}
+The relation-module model (RM) consumes a sequence of six player nodes, each
+represented by five features, together with the 18-channel kinematic sequence
+and node-presence mask. The relation branch applies two parallel attention
+paths: spatial
+attention over players followed by temporal attention, and temporal attention
+followed by spatial attention. A learned exchange token is appended to the
+player nodes; the two path outputs are summed and masked-pooled.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.98\textwidth]{graphar_figs/fig01_rm_architecture.png}
+\caption{Implemented relation module and controlled baselines. RM uses six
+player nodes and a learned exchange token; the explicit ball node is excluded,
+while ball-derived descriptors remain in K. The no-spatial control bypasses
+only cross-node spatial attention.}
+\label{fig:architecture}
+\end{figure*}
+
+The pooled relation representation is combined with a projection of the
+kinematic sequence and passed through a temporal Transformer with a
+classification token and a four-class head. The implementation uses hidden
+width 48, four attention heads, and dropout 0.2.
+
+The \texttt{rm\_no\_spatial} control bypasses only the two cross-node spatial
+attention operations; it retains the temporal processing paths, token
+sequence, pooling, kinematic projection, and final temporal head. Its
+exchange token remains in the temporal path and pooling but cannot exchange
+features with player nodes through the disabled spatial attention. The
+\texttt{k\_only} baseline consumes the same normalized 18-channel, 16-frame
+kinematic input and uses the same final classification-token temporal head,
+but does not consume player-node features. It is temporally matched, not
+parameter matched at its default width of 48. Additional K-only controls use
+widths 80 and 104 (59,204 and 96,932 parameters) to approximate the active
+parameter counts of the no-spatial and full RM models, respectively.
+
+\subsection{Optimization and augmentation}
+Training uses AdamW, learning rate $10^{-3}$, weight decay $10^{-2}$, batch
+size 32, dropout 0.2, and label smoothing 0.05. Inverse-frequency class
+weights are estimated from training data and normalized to mean one. The
+maximum budget is 80 epochs, with patience 12 on inner-validation macro-F1
+and a reduce-on-plateau learning-rate schedule.
+
+For graph modes, training applies Gaussian node-feature jitter with standard
+deviation 0.01 and the shared input pipeline's 15\% per-frame ball-node
+dropout. RM selects the six player nodes, so ball-node dropout does not alter
+its relation input and does not remove ball-derived information from the 18
+kinematic channels. The K-only model does not consume node inputs and
+therefore does not receive node augmentation. The five base seeds are
+42--46; each test fold uses the recorded fold-specific seed schedule.
+Gradients are clipped to norm 2.0.
+
+\subsection{Compared configurations}
+The primary architecture comparison uses full K18 for \texttt{k\_only},
+\texttt{rm\_no\_spatial}, and \texttt{rm}. The feature ablation uses RM only:
+\texttt{full}, \texttt{motion\_masked} (the final four normalized channels
+are set to exactly zero), and \texttt{no\_gap\_fill\_motion} (the first 14
+channels are unchanged and the four movement descriptors are recomputed
+before player-gap interpolation). All variants retain 18 input dimensions.
+K14 is not part of the primary comparison.
+
+For the RM comparisons, the saved runs use the same manifest, clips, labels,
+fold assignments, five base seeds, model-source hashes, initial parameter
+hashes, and recorded training settings. The intended difference is the
+kinematic feature variant. The full-feature run also contains K-only and
+no-spatial configurations; only its RM rows are used for the feature
+ablation. The widened K-only controls use the same data, folds, seeds, and
+training settings; the training-harness hash differs because the width
+argument and its configuration record were added. Their feature-pipeline and
+model-implementation hashes match the primary comparison.
+
+\section{Source-Grouped Evaluation Protocol}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.98\textwidth]{graphar_figs/fig02_evaluation_protocol.png}
+\caption{Source-grouped out-of-fold evaluation and refitting protocol.}
+\label{fig:protocol}
+\end{figure*}
+
+One source group is held out as the outer test fold. Within the remaining
+seven groups, the next sorted group is reserved for inner-validation epoch
+selection and the other six are used for inner training. Epoch selection does
+not use the outer-test group's labels. The model is reinitialized and refit
+on all seven non-test groups before outer prediction.
+
+HGB uses the same outer folds and applicable preprocessing. All 945 clips
+receive an out-of-fold prediction from a model that did not train on their
+designated source group.
+
+For each base seed, metrics are computed from its 945 OOF predictions; the
+reported mean and standard deviation summarize those five seed-level scores,
+not independent test sets or confidence intervals. Fold-level metrics are
+reported separately. The eight folds identify source-video groups, not
+verified independent matches. For reproducibility, the fold seed is the base
+seed plus 100 times the sorted test-fold index.
+
+\section{Results}
+
+Table~\ref{tab:architecture-results} summarizes the full-K18 architecture
+comparison. Metrics for learned models are mean $\pm$ standard deviation
+across five seed-level pooled OOF scores. The HGB row is a single unweighted
+reference run and is included for context, not as a primary controlled
+comparison.
+
+\begin{table*}[t]
+\caption{Full-K18 architecture comparison on the 945-clip cohort.}
+\label{tab:architecture-results}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+\tablehead
+Configuration & Seeds & Accuracy & Macro-F1 & Bal. acc. & $\kappa$ &
+Active parameters & Total parameters\\
+\midrule
+Kinematic-only & 5 & $0.6161\pm0.0146$ & $0.5242\pm0.0153$ &
+$0.5324\pm0.0164$ & $0.4519\pm0.0182$ & 23,236 & 23,236\\
+Kinematic-only ($d=80$) & 5 & $0.6053\pm0.0321$ & $0.5090\pm0.0266$ &
+$0.5156\pm0.0280$ & $0.4392\pm0.0399$ & 59,204 & 59,204\\
+Kinematic-only ($d=104$) & 5 & $0.6070\pm0.0193$ & $0.5013\pm0.0187$ &
+$0.5073\pm0.0217$ & $0.4383\pm0.0276$ & 96,932 & 96,932\\
+RM without spatial attention & 5 & $0.6616\pm0.0231$ &
+$0.5493\pm0.0168$ & $0.5545\pm0.0176$ & $0.5131\pm0.0293$ &
+61,588 & 164,764\\
+Full RM & 5 & $0.6844\pm0.0261$ & $0.5702\pm0.0332$ &
+$0.5749\pm0.0336$ & $0.5409\pm0.0384$ & 99,508 & 164,764\\
+HGB reference (unweighted) & 1 & 0.6730 & 0.5176 & 0.5142 & 0.5046 &
+-- & --\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Full RM exceeded the default K-only baseline in all five seeds (median paired
+macro-F1 difference $+0.0546$) and exceeded RM without spatial attention in
+four of five seeds (median $+0.0322$). The mean full-RM gain over the
+no-spatial control is $0.0209$, smaller than full RM's seed-level standard
+deviation of $0.0332$; these descriptive comparisons do not establish
+statistical significance. The default K-only model is not parameter matched
+to RM. Total parameters include all registered modules, whereas active
+parameters are those with gradients in the final refit batch; the no-spatial
+model retains but does not activate its spatial-attention modules.
+The approximate parameter-count controls are included as sensitivity checks,
+not parameter-matched architectures.
+The single unweighted HGB reference reached accuracy $0.6730$ and macro-F1
+$0.5176$: its accuracy exceeded the default K-only and no-spatial models,
+while its macro-F1 was close to default K-only ($0.5242$) and below both
+relation configurations.
+
+\subsection{Per-class architecture results}
+Table~\ref{tab:class-metrics} reports per-class precision, recall, and F1
+for the three primary architecture configurations. Values are mean
+$\pm$ sample standard deviation over five seed-level pooled OOF evaluations;
+the support is the cohort count for each class. The lower-support classes
+remain substantially harder than Coordinated Attack and Coordinated Defense.
+
+\begin{table*}[t]
+\caption{Per-class OOF precision, recall, and F1 for the primary architecture
+comparison (mean $\pm$ sample standard deviation across five seeds).}
+\label{tab:class-metrics}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lr*{9}{r}@{}}
+\toprule
+\tablehead
+Class & Support & \multicolumn{3}{c}{K-only} &
+\multicolumn{3}{c}{RM, no spatial} & \multicolumn{3}{c}{Full RM}\\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}
+& & Precision & Recall & F1 & Precision & Recall & F1 &
+Precision & Recall & F1\\
+\midrule
+Coordinated Attack & 369 &
+$.7960\pm.0264$ & $.7360\pm.0194$ & $.7647\pm.0191$ &
+$.8305\pm.0223$ & $.8293\pm.0202$ & $.8297\pm.0172$ &
+$.8259\pm.0469$ & $.8542\pm.0423$ & $.8387\pm.0283$\\
+Coordinated Defense & 354 &
+$.7421\pm.0229$ & $.6424\pm.0129$ & $.6885\pm.0142$ &
+$.8064\pm.0158$ & $.6797\pm.0544$ & $.7367\pm.0329$ &
+$.8065\pm.0362$ & $.7051\pm.0562$ & $.7509\pm.0308$\\
+Delayed Support & 108 &
+$.3197\pm.0311$ & $.4074\pm.0714$ & $.3572\pm.0440$ &
+$.3207\pm.0138$ & $.3722\pm.0748$ & $.3425\pm.0402$ &
+$.3707\pm.0544$ & $.3963\pm.0367$ & $.3813\pm.0357$\\
+Spacing Breakdown & 114 &
+$.2465\pm.0273$ & $.3439\pm.0436$ & $.2862\pm.0286$ &
+$.2532\pm.0335$ & $.3368\pm.0385$ & $.2881\pm.0322$ &
+$.2901\pm.0300$ & $.3439\pm.0999$ & $.3098\pm.0549$\\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{table*}[t]
+\caption{Confusion matrices for the primary architecture comparison. Rows are
+true classes and columns are predictions in the order Coordinated Attack,
+Coordinated Defense, Delayed Support, Spacing Breakdown. Counts are summed
+over five seed-level OOF runs; each clip is therefore counted five times.}
+\label{tab:confusion}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+\tablehead
+Configuration & True class & Attack & Defense & Delayed & Spacing\\
+\midrule
+K-only & Attack & 1358 & 151 & 95 & 241\\
+& Defense & 169 & 1137 & 221 & 243\\
+& Delayed & 59 & 142 & 220 & 119\\
+& Spacing & 121 & 103 & 150 & 196\\
+\midrule
+RM, no spatial & Attack & 1530 & 49 & 78 & 188\\
+& Defense & 115 & 1203 & 211 & 241\\
+& Delayed & 64 & 130 & 201 & 145\\
+& Spacing & 134 & 110 & 134 & 192\\
+\midrule
+Full RM & Attack & 1576 & 50 & 50 & 169\\
+& Defense & 111 & 1248 & 216 & 195\\
+& Delayed & 68 & 143 & 214 & 115\\
+& Spacing & 159 & 110 & 105 & 196\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Source-fold architecture results}
+Table~\ref{tab:fold-results} reports macro-F1 by held-out source group.
+Values are means and sample standard deviations across seeds within each fold;
+paired differences are computed from the fold means.
+
+\begin{table*}[t]
+\caption{Source-fold macro-F1 (mean $\pm$ sample standard deviation across
+five seeds) and paired differences of the fold means.}
+\label{tab:fold-results}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\tablehead
+Source fold & K-only & RM, no spatial & Full RM &
+Full $-$ K-only & Full $-$ no spatial\\
+\midrule
+(1) & $.3935\pm.0434$ & $.3702\pm.0212$ & $.3536\pm.1312$ &
+$-0.0399$ & $-0.0166$\\
+(2) & $.4466\pm.0595$ & $.5808\pm.0428$ & $.5408\pm.0379$ &
+$+0.0942$ & $-0.0400$\\
+(3) & $.4718\pm.0341$ & $.5169\pm.0251$ & $.5852\pm.0331$ &
+$+0.1134$ & $+0.0682$\\
+(4) & $.5451\pm.0707$ & $.6052\pm.0461$ & $.6161\pm.0484$ &
+$+0.0710$ & $+0.0109$\\
+(5) & $.5736\pm.0383$ & $.6190\pm.0386$ & $.6317\pm.0271$ &
+$+0.0581$ & $+0.0126$\\
+(6) & $.5471\pm.0267$ & $.5949\pm.0505$ & $.5764\pm.0558$ &
+$+0.0293$ & $-0.0184$\\
+\texttt{(plain)} & $.5271\pm.0427$ & $.5638\pm.0403$ & $.5868\pm.0754$ &
+$+0.0597$ & $+0.0231$\\
+\texttt{usa} & $.4087\pm.0285$ & $.4016\pm.0281$ & $.4055\pm.0609$ &
+$-0.0032$ & $+0.0039$\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Full RM exceeds K-only on six of eight fold means and exceeds the no-spatial
+control on five of eight. This variation is descriptive: source identifiers
+are filename-derived and do not establish independent matches or venues.
+
+\subsection{Per-seed architecture results}
+Table~\ref{tab:seed-results} shows paired seed-level pooled OOF macro-F1.
+Full RM exceeds the default K-only baseline in all five seeds and the
+no-spatial control in four.
+
+\begin{table*}[t]
+\caption{Seed-level pooled OOF macro-F1 and paired architecture differences.}
+\label{tab:seed-results}
+\centering
+\footnotesize
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+\tablehead
+Base seed & K-only & RM, no spatial & Full RM &
+Full $-$ K-only & Full $-$ no spatial\\
+\midrule
+42 & 0.5317 & 0.5523 & 0.6059 & $+0.0742$ & $+0.0536$\\
+43 & 0.5249 & 0.5607 & 0.5252 & $+0.0003$ & $-0.0355$\\
+44 & 0.5400 & 0.5639 & 0.5671 & $+0.0271$ & $+0.0032$\\
+45 & 0.4991 & 0.5215 & 0.5537 & $+0.0546$ & $+0.0322$\\
+46 & 0.5252 & 0.5479 & 0.5990 & $+0.0738$ & $+0.0511$\\
+\midrule
+Mean & 0.5242 & 0.5493 & 0.5702 & $+0.0460$ & $+0.0209$\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Widened K-only capacity sensitivity}
+Table~\ref{tab:capacity-seeds} gives the paired seed-level results for the
+widened K-only controls. Full RM exceeds both controls in all five seeds,
+with median paired differences of $+0.0770$ and $+0.0727$, respectively.
+Each widened control exceeds default-width K-only in only one of five seeds,
+and both have lower mean macro-F1 than the default-width baseline. These
+results are descriptive; increasing parameter count alone did not improve
+this K-only implementation and does not isolate all architectural
+differences.
+
+\begin{table*}[t]
+\caption{Per-seed pooled OOF macro-F1 for widened K-only capacity controls.}
+\label{tab:capacity-seeds}
+\centering
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+\tablehead
+Base seed & K-only ($d=80$) & K-only ($d=104$) & Full RM &
+Full $-$ $d=80$ & Full $-$ $d=104$\\
+\midrule
+42 & 0.5390 & 0.5085 & 0.6059 & $+0.0669$ & $+0.0974$\\
+43 & 0.5211 & 0.4938 & 0.5252 & $+0.0041$ & $+0.0313$\\
+44 & 0.4875 & 0.4944 & 0.5671 & $+0.0796$ & $+0.0727$\\
+45 & 0.4751 & 0.5296 & 0.5537 & $+0.0786$ & $+0.0240$\\
+46 & 0.5220 & 0.4803 & 0.5990 & $+0.0770$ & $+0.1187$\\
+\midrule
+Mean & 0.5090 & 0.5013 & 0.5702 & $+0.0612$ & $+0.0688$\\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\subsection{K18 feature ablation}
+Table~\ref{tab:feature-ablation} compares the three RM feature conditions.
+Motion-masked RM is below full RM in four of five seeds; the median paired
+difference (masked minus full) is $-0.0079$ and the mean is $-0.0214$.
+No-gap-fill RM exceeds full RM in three of five seeds; its median paired
+difference is $+0.0061$, while its mean difference is $-0.0082$. Effects are
+mixed and seed-dependent, so the movement-feature contribution is not
+uniformly established.
+
+\begin{table*}[t]
+\caption{RM feature ablation. Values are mean $\pm$ sample standard
+deviation over five seed-level pooled OOF scores.}
+\label{tab:feature-ablation}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\tablehead
+K18 condition & Accuracy & Macro-F1 & Balanced accuracy & $\kappa$\\
+\midrule
+Full & $0.6844\pm0.0261$ & $0.5702\pm0.0332$ &
+$0.5749\pm0.0336$ & $0.5409\pm0.0384$\\
+Motion-masked & $0.6722\pm0.0132$ & $0.5488\pm0.0132$ &
+$0.5531\pm0.0138$ & $0.5226\pm0.0193$\\
+No-gap-fill motion & $0.6677\pm0.0265$ & $0.5620\pm0.0182$ &
+$0.5689\pm0.0184$ & $0.5228\pm0.0315$\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{OOF prediction agreement}
+Similar aggregate macro-F1 values do not imply identical predictions. Across
+the 4,725 aligned seed--clip pairs, motion-masked predictions agree with full
+RM on 78.2\% of labels, and no-gap-fill predictions agree on 78.7\%. The
+mean absolute difference over the four class probabilities is approximately
+0.095 for each comparison. Correctness transitions are also mixed: for
+motion-masked, 345 pairs become correct while 403 pairs change from correct
+to incorrect; for no-gap-fill, the corresponding counts are 338 and 417.
+Each clip is represented once per seed in these counts; they are descriptive
+paired OOF comparisons, not independent observations.
+
+\section{Discussion}
+Full RM has a higher mean OOF macro-F1 than both the default K-only baseline
+and RM without spatial attention. It exceeds default K-only in five of five
+seeds (median paired difference $+0.0546$), but exceeds the no-spatial
+control in four of five (median $+0.0322$). The mean full-versus-no-spatial
+gap ($0.0209$) is smaller than the full-RM seed standard deviation ($0.0332$).
+Full RM also exceeded the approximate 59,204- and 96,932-parameter K-only
+controls in all five seeds (median paired differences $+0.0770$ and
+$+0.0727$). However, those controls scored below default-width K-only on
+average, so widening alone did not improve this baseline and the result does
+not isolate player-node input from all architectural or optimization
+differences. HGB reached higher accuracy than the default K-only and
+no-spatial models, while its macro-F1 ($0.5176$) was close to default K-only
+($0.5242$). All comparisons are descriptive and vary by seed or source group.
+
+The feature ablation is mixed. Motion masking is lower than full RM in four
+of five seeds, but its median paired difference is only $-0.0079$; the mean
+difference of $-0.0214$ is influenced by seed 42. No-gap-fill exceeds full RM
+in three of five seeds, with median paired difference $+0.0061$ and mean
+$-0.0082$. The no-gap-fill condition is not a ground-truth motion estimate:
+missing displacements are omitted from the aggregate, changing the evidence
+available to the descriptor. Neither comparison determines whether the
+recovered endpoint identities are correct or whether interpolation is
+beneficial in general.
+
+The two feature variants change predicted labels for about one fifth of
+aligned seed--clip pairs despite smaller changes in aggregate macro-F1.
+Therefore, similar summary scores should not be interpreted as equivalent
+clip-level behavior. The lower-support classes remain challenging, and
+source-fold differences caution against a universal-performance claim.
+
+The model's attention and relation computations describe how it processes
+inputs; they do not establish causal explanations of group activities or
+validate explanations for individual clips. The eight filename-derived folds
+are source-video groups, not confirmed independent matches, and the five seeds
+measure training variability rather than new data.
+
+\section{Limitations}
+This study has several limitations:
+\begin{enumerate}
+\item All labels originate from a single annotator; independent agreement is
+not available.
+\item Source groups are recording filenames. Match, venue, team identity, and
+match-level independence are not established.
+\item There are only eight source-video groups. Seed-level standard deviations
+describe training variability and do not provide uncertainty over new
+matches.
+\item The cohort is imbalanced, and performance on Delayed Support and
+Spacing Breakdown remains limited.
+\item The widened K-only models are approximate parameter-count controls,
+not architecture-matched controls; their mean macro-F1 was below the
+default-width K-only baseline. They cannot isolate the effect of player-node
+inputs from every difference in model structure or training behavior.
+\item Motion descriptors computed without gap interpolation use only
+available recovered displacements. This is not a ground-truth motion
+condition, and identity recovery is not independently verified.
+\item Players are sorted left-to-right independently in each frame, while
+temporal processing uses node indices across frames. Player crossings can
+therefore create temporal slot discontinuities. The architecture and
+identity/interpolation pipeline were frozen for these experiments.
+\item The classifier consumes precomputed tracking features generated using
+legacy linear pixel-to-court scaling without per-video homography. Its
+coordinate-derived distances are not validated metric measurements, and the
+experiment cannot evaluate detection, tracking, calibration, or raw RGB
+generalization.
+\item The RM implementation retains ball-derived kinematic information even
+though the relation branch omits an explicit ball node.
+\item The HGB result is a single unweighted reference run. No statistical
+significance claim is made for any model comparison.
+\end{enumerate}
+
+\section{Future Work and Reproducibility}
+Further evaluation should add independent annotations and source groups with
+verified match identity. A future study may test temporally consistent player
+slots, but the current experiments intentionally retain the frozen
+representation. Reproduction records include the dataset manifest hash,
+feature-source hashes, runtime versions, per-clip four-class OOF probabilities,
+seed-level and source-fold metrics, and model configurations. Redistribution
+of source video remains subject to permissions.
+
+The recorded runtime was Python 3.12.10, NumPy 1.26.4, PyTorch 2.15.0+cpu,
+scikit-learn 1.5.1, and SciPy 1.17.1. The frozen manifest SHA-256 is
+\texttt{431c7007\allowbreak{}bd98d39a\allowbreak{}30c6cfd4\allowbreak{}89171637\allowbreak{}1922bae9\allowbreak{}8d6e5a9f\allowbreak{}5027924a\allowbreak{}99b1b470}.
+Per-run source hashes and complete machine-readable configurations are
+preserved with the experiment outputs.
+
+\section{Conclusion}
+We compared the full relation module, a no-spatial control, and temporally
+matched K-only baselines on 945 clips using eight source-video folds and five
+seeds, with a secondary RM feature ablation. Full RM achieved mean pooled OOF
+macro-F1 0.5702, compared with 0.5493 for RM without cross-node spatial
+attention and 0.5242 for default K-only. It exceeded the no-spatial model in
+four of five seeds, but the mean gap was smaller than full RM's seed-level
+standard deviation. Full RM also exceeded the two widened K-only controls in
+five of five seeds, although both controls scored below default-width K-only;
+the capacity confound is therefore not fully resolved. The HGB reference had
+higher accuracy than the default K-only and no-spatial baselines but macro-F1
+close to K-only. Feature-ablation effects were mixed and seed-dependent.
+These results remain exploratory: folds are not verified independent
+matches, labels have one annotator, and node ordering can change with player
+crossings. Independent labels and match-verified external evaluation remain
+necessary.
+
+\section*{Data and Code Availability}
+The machine-readable configurations, source hashes, per-clip OOF
+probabilities, and evaluation metrics are preserved with the experiment
+outputs. Public repository or archival details are not yet available.
+Source-video redistribution is subject to permissions.
+
+\begin{thebibliography}{00}
+\bibitem{ibrahim2016hierarchical}
+M. S. Ibrahim, S. Muralidharan, Z. Deng, A. Vahdat, and G. Mori,
+``A hierarchical deep temporal model for group activity recognition,''
+in \emph{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2016,
+pp. 1971--1980.
+\bibitem{wu2019arg}
+J. Wu, L. Wang, L. Wang, J. Guo, and G. Wu,
+``Learning actor relation graphs for group activity recognition,''
+in \emph{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2019,
+pp. 9964--9974.
+\bibitem{azar2019crm}
+S. M. Azar, M. G. Atigh, A. Nickabadi, and A. Alahi,
+``Convolutional relational machine for group activity recognition,''
+in \emph{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2019,
+pp. 7884--7893, doi: 10.1109/CVPR.2019.00808.
+\bibitem{gavrilyuk2020actor}
+K. Gavrilyuk, R. Sanford, M. Javan, and C. G. M. Snoek,
+``Actor-transformers for group activity recognition,''
+in \emph{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2020,
+pp. 839--848.
+\bibitem{zhou2022composer}
+H. Zhou, A. Kadav, A. Shamsian, S. Geng, F. Lai, L. Zhao, T. Liu,
+M. Kapadia, and H. P. Graf,
+``COMPOSER: Compositional reasoning of group activity in videos with
+keypoint-only modality,'' in \emph{Proc. Eur. Conf. Comput. Vis. (ECCV)},
+2022, pp. 249--266, doi: 10.1007/978-3-031-19833-5\_15.
+\bibitem{vaswani2017attention}
+A. Vaswani et al., ``Attention is all you need,''
+in \emph{Adv. Neural Inf. Process. Syst.}, vol. 30, 2017, pp. 5998--6008.
+\bibitem{grinsztajn2022tree}
+L. Grinsztajn, E. Oyallon, and G. Varoquaux,
+``Why do tree-based models still outperform deep learning on typical tabular
+data?'' in \emph{Proc. Adv. Neural Inf. Process. Syst. Datasets and
+Benchmarks Track}, 2022.
+\bibitem{cohen1960}
+J. Cohen, ``A coefficient of agreement for nominal scales,''
+\emph{Educ. Psychol. Meas.}, vol. 20, no. 1, pp. 37--46, 1960.
+\end{thebibliography}
+
+\EOD
+\end{document}

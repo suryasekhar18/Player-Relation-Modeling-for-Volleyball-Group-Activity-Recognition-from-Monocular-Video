@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+
+# Local feature inputs, annotations, and derived data
+training_csv_v5_full/
+fyp/labels.csv
+GRAPH_EXPERIMENT/dataset_manifest.csv
+GRAPH_EXPERIMENT/dataset_manifest_summary.json
+GRAPH_EXPERIMENT/graph_dataset_v1.npz
+GRAPH_EXPERIMENT/checkpoints/
+GRAPH_EXPERIMENT/results/
+GRAPH_EXPERIMENT/paper_assets/
+GRAPH_EXPERIMENT/rm_noattn_out/
+GRAPH_EXPERIMENT/normal_rm_out/
+GRAPH_EXPERIMENT/k_matched_out/
+
+# Local video and model artifacts
+*.mp4
+*.pt
+*.pth
+*.joblib
